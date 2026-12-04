@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+
+{% block main %}
+<section class="upload-page">
+  <h1>Analyse a clip</h1>
+  <p class="muted">Upload a basketball clip. Every frame is tracked and scored against GOATA.</p>
+
+  <!-- The whole box is a <label> for the hidden file input, so clicking
+       anywhere on it opens the file picker. Drag-and-drop is in upload.js. -->
+  <label id="dropzone" class="dropzone">
+    <input id="file-input" type="file" accept="video/*,.mov" hidden>
+    <span class="dropzone-title">Drop a video here, or click to choose</span>
+    <span class="dropzone-hint mono">MP4 or MOV · up to {{ max_seconds }} s · {{ max_mb }} MB</span>
+  </label>
+
+  <div id="progress" class="progress" hidden>
+    <div class="progress-row">
+      <span id="progress-label">Uploading</span>
+      <span id="progress-value" class="mono muted"></span>
+    </div>
+    <div class="progress-track"><div id="progress-bar" class="progress-bar"></div></div>
+    <p id="progress-file" class="mono muted small"></p>
+  </div>
+
+  <p id="error" class="error" hidden></p>
+
+  {% if recent %}
+  <div class="recent">
+    <h2>Recent clips</h2>
+    <ul>
+      {% for clip in recent %}
+      <li>
+        <a href="/results/{{ clip.id }}">
+          <span class="recent-name">{{ clip.name }}</span>
+          <span class="recent-meta mono">
+            {{ "%.0f"|format(clip.duration) }} s · avg {{ clip.average if clip.average is not none else "–" }} · {{ clip.flags }} flagged · {{ clip.when }}
+          </span>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='upload.js') }}"></script>
+{% endblock %}
