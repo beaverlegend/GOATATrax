@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+
+{% block topbar %}
+<span class="topbar-sep">/</span>
+<span id="clip-title" class="muted">Results</span>
+<a class="topbar-action" href="/">New clip</a>
+{% endblock %}
+
+{% block main %}
+<div class="results">
+  <!-- Left column: the player, with the score timeline underneath -->
+  <section class="results-main">
+    <div id="player" class="player">
+      <video id="video" playsinline preload="auto" muted></video>
+      <!-- Skeleton overlay: a transparent drawing surface on top of the video -->
+      <canvas id="overlay" class="overlay"></canvas>
+
+      <div class="controls">
+        <!-- Seek bar: grey = loaded, accent = played, dot = current position -->
+        <div id="seek" class="seek">
+          <div class="seek-track">
+            <div id="seek-buffered" class="seek-buffered"></div>
+            <div id="seek-played" class="seek-played"></div>
+          </div>
+          <div id="seek-thumb" class="seek-thumb"></div>
+          <div id="seek-tooltip" class="seek-tooltip mono" hidden></div>
+        </div>
+
+        <div class="buttons">
+          <button id="btn-play" class="icon-btn" title="Play (k)">
+            <svg class="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></svg>
+            <svg class="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+          </button>
+          <button id="btn-back" class="icon-btn" title="Previous frame (,)">
+            <svg viewBox="0 0 24 24"><rect x="5" y="5" width="2" height="14" rx="1"/><path d="M19 5.5v13L9 12z"/></svg>
+          </button>
+          <button id="btn-forward" class="icon-btn" title="Next frame (.)">
+            <svg viewBox="0 0 24 24"><path d="M5 5.5v13L15 12z"/><rect x="17" y="5" width="2" height="14" rx="1"/></svg>
+          </button>
+          <span class="time mono"><span id="time-current">0:00.00</span><span class="time-sep"> / </span><span id="time-total">0:00.00</span></span>
+
+          <span class="spacer"></span>
+
+          <button id="btn-overlay" class="icon-btn active" title="Skeleton overlay (o)">
+            <!-- stick-figure icon -->
+            <svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="4.5" r="2"/><path d="M12 7.5v7M7 10.5h10M12 14.5l-3.5 6M12 14.5l3.5 6"/></svg>
+          </button>
+          <div class="speed">
+            <button id="btn-speed" class="text-btn mono" title="Playback speed (&lt; &gt;)">1×</button>
+            <div id="speed-menu" class="speed-menu" hidden>
+              <button data-speed="0.25" class="mono">0.25×</button>
+              <button data-speed="0.5" class="mono">0.5×</button>
+              <button data-speed="1" class="mono">1×</button>
+            </div>
+          </div>
+          <button id="btn-fullscreen" class="icon-btn" title="Full screen (f)">
+            <svg class="i-enter" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+            <svg class="i-exit" viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- GOATA score over time. Click anywhere to jump there. -->
+    <div class="card timeline-card">
+      <div class="card-head">
+        <h2>GOATA score over time</h2>
+        <div class="legend mono">
+          <span><i class="swatch swatch-line"></i>score</span>
+          <span><i class="swatch swatch-pass"></i>pass mark <span id="legend-pass"></span></span>
+          <span><i class="swatch swatch-flag"></i>flagged</span>
+        </div>
+      </div>
+      <div id="timeline" class="timeline">
+        <canvas id="timeline-canvas"></canvas>
+        <div id="timeline-tooltip" class="timeline-tooltip mono" hidden></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Right column: scores for the current frame + flagged moments -->
+  <aside class="results-side">
+    <!-- Scores for the frame on screen right now (filled in by results.js) -->
+    <div class="card">
+      <div class="card-head">
+        <h2>Current frame</h2>
+        <span class="mono muted"><span id="side-time">0:00.00</span> · f<span id="side-frame">1</span></span>
+      </div>
+      <div class="overall">
+        <span id="overall-score" class="overall-score mono">–</span>
+        <span class="overall-label">GOATA score<br><span id="overall-view" class="muted small"></span></span>
+      </div>
+      <table class="scores">
+        <thead><tr><th></th><th class="mono">L</th><th class="mono">R</th></tr></thead>
+        <tbody id="score-rows"></tbody>
+        <tfoot><tr><th>Combined</th><td id="composite-left" class="mono">–</td><td id="composite-right" class="mono">–</td></tr></tfoot>
+      </table>
+      <!-- Checks that aren't built yet: a clear spot for them, no fake numbers -->
+      <div class="coming">
+        <div class="coming-row"><span>Columns</span><span class="mono">not built yet</span></div>
+        <div class="coming-row"><span>Head position</span><span class="mono">not built yet</span></div>
+      </div>
+    </div>
+
+    <!-- Stretches where the score stayed under the pass mark -->
+    <div class="card">
+      <div class="card-head">
+        <h2>Flagged moments</h2>
+        <span id="flag-count" class="mono muted"></span>
+      </div>
+      <p id="flag-help" class="muted small flag-help"></p>
+      <ul id="flag-list" class="flags"></ul>
+    </div>
+
+    <details class="card shortcuts-card">
+      <summary><h2>Keyboard shortcuts</h2></summary>
+      <h2>Keyboard</h2>
+      <dl class="shortcuts">
+        <dt><kbd>Space</kbd> <kbd>K</kbd></dt><dd>Play / pause</dd>
+        <dt><kbd>,</kbd> <kbd>.</kbd></dt><dd>Previous / next frame</dd>
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back / forward 5 s</dd>
+        <dt><kbd>J</kbd> <kbd>L</kbd></dt><dd>Back / forward 10 s</dd>
+        <dt><kbd>&lt;</kbd> <kbd>&gt;</kbd></dt><dd>Slower / faster</dd>
+        <dt><kbd>0</kbd>–<kbd>9</kbd></dt><dd>Jump to 0–90%</dd>
+        <dt><kbd>F</kbd></dt><dd>Full screen</dd>
+        <dt><kbd>O</kbd></dt><dd>Overlay on / off</dd>
+        <dt><kbd>M</kbd></dt><dd>Measurements on / off</dd>
+      </dl>
+    </details>
+  </aside>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>const JOB_ID = "{{ job_id }}";</script>
+<script src="{{ url_for('static', filename='player.js') }}"></script>
+<script src="{{ url_for('static', filename='overlay.js') }}"></script>
+<script src="{{ url_for('static', filename='timeline.js') }}"></script>
+<script src="{{ url_for('static', filename='results.js') }}"></script>
+{% endblock %}

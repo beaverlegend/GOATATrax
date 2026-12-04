@@ -1,12 +1,12 @@
 """
 GOATA biomechanics scorer.
 
-Takes the 33 pose landmarks MediaPipe finds in ONE frame and scores three
-GOATA movement checks for each leg:
+Takes the pose landmarks found in ONE frame and scores the GOATA movement
+checks for each leg:
 
-    heel_away  - heel sits outward of the ankle
+    heel_away  - heel flick: heel lifted above the ankle
     iabh       - inside ankle bone high (the arch is not collapsing)
-    bow_load   - knee bows outward from the hip-ankle line
+    bow_load   - shin leans with the knee outward of the ankle ( ) shape
 
 Each check gets a score from 0 to 100 and a pass/fail. The three scores are
 combined into a weighted composite per leg, and the two legs are averaged
@@ -16,9 +16,15 @@ Works from the FRONT or the BACK: each frame, detect_view() works out which
 way the athlete is facing, so "outward" always means away from the body.
 Side-on views can't be scored reliably and are flagged as "side".
 
+Works with either pose model (see src/pose/engines.py). Pass the model's
+point layout as `layout`: MediaPipe has heels and toes, so all three checks
+are scored. YOLO26 stops at the ankle, so checks that need a heel or toe
+are skipped (score None) until it's trained on foot points.
+
 Usage:
-    from goata.scorer import score_frame
-    result = score_frame(result.pose_landmarks[0], w, h)
+    from goata.scorer import score_frame, LANDMARKS_MEDIAPIPE
+    result = score_frame(landmarks, w, h, layout=LANDMARKS_MEDIAPIPE)
+    # landmarks: list of objects with .x and .y (0.0-1.0 fractions of the frame)
 
     # Override some settings (anything you leave out keeps its default):
     result = score_frame(landmarks, w, h, config={"bow_load": {"pass_score": 70}})
@@ -26,25 +32,43 @@ Usage:
 import numpy as np
 
 # ---------------------------------------------------------------------------
-# Landmark indices (from the MediaPipe Pose Landmarker docs).
+# Which landmark number is which body part, for each pose model.
 # "left" and "right" mean the ATHLETE'S left and right, not the image's.
 # ---------------------------------------------------------------------------
-LANDMARKS = {
+# MediaPipe Pose Landmarker (33 points, from its docs). "toe" = foot index.
+LANDMARKS_MEDIAPIPE = {
     "left": {"hip": 23, "knee": 25, "ankle": 27, "heel": 29, "toe": 31},
     "right": {"hip": 24, "knee": 26, "ankle": 28, "heel": 30, "toe": 32},
 }
+# YOLO26-pose (17 COCO points). COCO has no heel or toe, so they're left out.
+LANDMARKS_YOLO = {
+    "left": {"hip": 11, "knee": 13, "ankle": 15},
+    "right": {"hip": 12, "knee": 14, "ankle": 16},
+}
+# Used when no layout is passed in
+LANDMARKS = LANDMARKS_MEDIAPIPE
 
 # If the hips are closer together than this (as a fraction of leg length),
 # the athlete is probably turned side-on to the camera and the left/right
 # measurements stop meaning anything.
 SIDE_VIEW_HIP_RATIO = 0.08
 
+# Knee angle (hip-knee-ankle, in degrees) below which the leg counts as BENT.
+# A straight leg is about 180. A bent leg is usually swinging through the air
+# (not carrying weight), and from the front or back a bent leg always looks
+# like a big bow, so bow_load skips it instead of giving a fake score.
+BENT_KNEE_ANGLE = 160
+
 # ---------------------------------------------------------------------------
 # Settings. Every number here is a STARTING GUESS to be tuned on real clips.
 #
-# The measurements are divided by leg length (hip-to-ankle distance), so
+# heel_away and iabh are divided by leg length (hip-to-ankle distance), so
 # they mean the same thing whether the athlete is near the camera or far
 # away. 0.04 means "4% of the athlete's leg length".
+# bow_load is an ANGLE in degrees, which doesn't depend on size anyway.
+# Its numbers were picked from GoataEX1.mp4: the "GOATA 10/10" stretch
+# (13-15s) measured about +1.5 to +5.6 deg, the "too wide" stretch (8-12s)
+# measured about -1 to -14 deg.
 #
 #   zero_at    - a measurement at or below this scores 0
 #   full_at    - a measurement at or above this scores 100
@@ -55,7 +79,7 @@ SIDE_VIEW_HIP_RATIO = 0.08
 DEFAULT_CONFIG = {
     "heel_away": {"zero_at": 0.00, "full_at": 0.08, "pass_score": 60, "weight": 0.25},
     "iabh": {"zero_at": 0.03, "full_at": 0.10, "pass_score": 60, "weight": 0.375},
-    "bow_load": {"zero_at": 0.00, "full_at": 0.06, "pass_score": 60, "weight": 0.375},
+    "bow_load": {"zero_at": -1.0, "full_at": 3.0, "pass_score": 60, "weight": 0.375},  # degrees
 }
 
 
@@ -65,8 +89,7 @@ DEFAULT_CONFIG = {
 def calculate_angle(a, b, c):
     """Angle at point b (in degrees) formed by points a-b-c.
 
-    Not used by the three checks below yet, but needed for future
-    angle-based checks such as knee bend.
+    Used for the knee angle (hip-knee-ankle): about 180 = straight leg.
     """
     a, b, c = np.array(a), np.array(b), np.array(c)
     ba = a - b
@@ -86,29 +109,10 @@ def get_coords(landmarks, idx, w, h):
     return (lm.x * w, lm.y * h)
 
 
-def signed_distance_to_line(p, a, b):
-    """Perpendicular distance from point p to the line through a and b.
-
-    Uses the 2D cross product: cross(b - a, p - a) / |b - a|.
-    The SIGN tells you which side of the line p is on. For a line pointing
-    DOWN the frame (like hip -> ankle), positive = toward image left.
-
-    We write the cross product out by hand (x1*y2 - y1*x2) because NumPy 2
-    deprecates np.cross on 2D vectors.
-    """
-    line = np.array(b) - np.array(a)
-    to_point = np.array(p) - np.array(a)
-    cross = line[0] * to_point[1] - line[1] * to_point[0]
-    length = np.linalg.norm(line)
-    if length == 0:
-        return 0.0  # hip and ankle on the same pixel; no line to measure from
-    return cross / length
-
-
-def detect_view(landmarks, w, h):
+def detect_view(landmarks, w, h, layout=None):
     """Work out which way the athlete faces, and which way is "outward" per leg.
 
-    Trick: MediaPipe labels hips by the ATHLETE'S left/right.
+    Trick: pose models label hips by the ATHLETE'S left/right.
       - From BEHIND, their left hip shows up on the image's left  (left x < right x).
       - From the FRONT, it's mirrored: their left hip is on image right.
     Either way, "outward" for a leg is simply "away from the other hip",
@@ -117,10 +121,11 @@ def detect_view(landmarks, w, h):
     Returns (view, outward) where view is "back", "front" or "side" and
     outward = {"left": -1 or +1, "right": -1 or +1} in image x.
     """
-    left_hip = np.array(get_coords(landmarks, LANDMARKS["left"]["hip"], w, h))
-    right_hip = np.array(get_coords(landmarks, LANDMARKS["right"]["hip"], w, h))
-    left_ankle = np.array(get_coords(landmarks, LANDMARKS["left"]["ankle"], w, h))
-    right_ankle = np.array(get_coords(landmarks, LANDMARKS["right"]["ankle"], w, h))
+    layout = layout or LANDMARKS
+    left_hip = np.array(get_coords(landmarks, layout["left"]["hip"], w, h))
+    right_hip = np.array(get_coords(landmarks, layout["right"]["hip"], w, h))
+    left_ankle = np.array(get_coords(landmarks, layout["left"]["ankle"], w, h))
+    right_ankle = np.array(get_coords(landmarks, layout["right"]["ankle"], w, h))
 
     hip_gap_x = left_hip[0] - right_hip[0]
     left_is_outward_positive = 1 if hip_gap_x > 0 else -1
@@ -147,8 +152,8 @@ def to_score(value, zero_at, full_at):
 #   pts     - dict of this leg's points in pixels, e.g. pts["knee"] = (x, y)
 #   outward - -1 or +1: which image-x direction points AWAY from the body
 #             for this leg (from detect_view)
-# and returns ONE number: the measurement as a fraction of leg length.
-# Bigger = better for every check, so they can all share to_score().
+# and returns ONE number (bigger = better for every check, so they can all
+# share to_score()), or None if this frame can't be judged.
 # ---------------------------------------------------------------------------
 def leg_length(pts):
     """Hip-to-ankle distance in pixels, used to make measurements size-independent."""
@@ -160,7 +165,7 @@ def measure_heel_away(pts, outward):
     
     During a heel flick, the heel kicks UP behind the body.
     ankle.y - heel.y: positive = heel is above ankle (good).
-    In MediaPipe, smaller y = higher on screen.
+    In image coordinates, smaller y = higher on screen.
     """
     vertical_lift = pts["ankle"][1] - pts["heel"][1]
     return vertical_lift / leg_length(pts)
@@ -177,25 +182,62 @@ def measure_iabh(pts, outward):
     return height / leg_length(pts)
 
 
-def measure_bow_load(pts, outward):
-    """How far the knee bows OUTWARD from the straight hip-to-ankle line.
+def knee_angle(pts):
+    """Hip-knee-ankle angle in degrees. About 180 = straight leg."""
+    return calculate_angle(pts["hip"], pts["knee"], pts["ankle"])
 
-    Positive = knee outside the line (bow loaded, good).
-    Negative = knee caving inward (valgus), the classic ACL risk position.
+
+def shin_tilt(pts, outward):
+    """How many degrees the shin leans with the knee OUTWARD of the ankle.
+
+          knee ●            sideways = how far the knee sits outward of
+               |\\                     the ankle (in pixels)
+          down | \\  shin   down     = shin height (in pixels)
+               |  \\
+               |   ● ankle  tilt = angle between the shin and straight up
+               sideways
+
+    arctan2(sideways, down) turns those two lengths into that angle.
+    Multiplying by outward makes "knee outward" positive on BOTH legs.
     """
-    distance = signed_distance_to_line(pts["knee"], pts["hip"], pts["ankle"])
-    # signed_distance_to_line gives positive = image LEFT for a downward line.
-    # Image left is outward only when outward == -1, so multiply by -outward.
-    return -outward * distance / leg_length(pts)
+    knee_x, knee_y = pts["knee"]
+    ankle_x, ankle_y = pts["ankle"]
+    sideways = (knee_x - ankle_x) * outward
+    down = ankle_y - knee_y  # image y grows downward, so this is positive
+    return float(np.degrees(np.arctan2(sideways, down)))
 
 
-# To add a new check: write a measure_ function above, add it here, and add
-# its settings to DEFAULT_CONFIG. Nothing else needs to change.
+def measure_bow_load(pts, outward):
+    """Bow load = shin tilt in degrees.
+
+    The bow is the ( ) shape of the legs: feet narrow, knees outward of the
+    ankles. The leg can still be STRAIGHT (knee right on the hip-ankle line)
+    and bowed, because the bow is in how the whole shin leans, not a bend
+    at the knee. So we measure the lean.
+
+    Positive = knee outward of the ankle (bow loaded, good).
+    Negative = knee inward of the ankle (stance too wide, or knee caving in).
+    None     = leg is bent, probably swinging, so we don't judge it.
+    """
+    if knee_angle(pts) < BENT_KNEE_ANGLE:
+        return None
+    return shin_tilt(pts, outward)
+
+
+# To add a new check: write a measure_ function above, add it here (with the
+# points it needs), and add its settings to DEFAULT_CONFIG.
+# A check is skipped if the pose model doesn't give us all its points.
 CHECKS = {
-    "heel_away": measure_heel_away,
-    "iabh": measure_iabh,
-    "bow_load": measure_bow_load,
+    "heel_away": (measure_heel_away, ("ankle", "heel")),
+    "iabh": (measure_iabh, ("ankle", "toe")),
+    "bow_load": (measure_bow_load, ("hip", "knee", "ankle")),
 }
+
+
+def can_measure(check, pts):
+    """True if pts has every point this check needs."""
+    _, needed = CHECKS[check]
+    return all(name in pts for name in needed)
 
 
 # ---------------------------------------------------------------------------
@@ -209,47 +251,71 @@ def merge_config(overrides):
     return config
 
 
-def score_leg(landmarks, side, outward, w, h, config):
+def leg_points(landmarks, side, w, h, layout=None):
+    """This leg's points in pixels, e.g. {"hip": (x, y), "knee": (x, y), ...}."""
+    layout = layout or LANDMARKS
+    return {name: get_coords(landmarks, idx, w, h) for name, idx in layout[side].items()}
+
+
+def score_leg(landmarks, side, outward, w, h, config, layout=None):
     """Run every check on one leg and add the weighted composite."""
-    pts = {name: get_coords(landmarks, idx, w, h) for name, idx in LANDMARKS[side].items()}
+    pts = leg_points(landmarks, side, w, h, layout)
 
     results = {}
     weighted_total = 0.0
     weight_sum = 0.0
-    for name, measure in CHECKS.items():
+    for name, (measure, _) in CHECKS.items():
+        if not can_measure(name, pts):
+            # The pose model can't see the points this check needs
+            results[name] = {"score": None, "pass": None, "reason": "no foot pts"}
+            continue
+        value = measure(pts, outward)
+        if value is None:
+            # The check decided this frame can't be judged (e.g. leg bent)
+            results[name] = {"score": None, "pass": None, "reason": "leg bent"}
+            continue
         settings = config[name]
-        score = to_score(measure(pts, outward), settings["zero_at"], settings["full_at"])
+        score = to_score(value, settings["zero_at"], settings["full_at"])
         # bool() so we return a plain Python True/False, not a numpy bool
         results[name] = {"score": score, "pass": bool(score >= settings["pass_score"])}
         weighted_total += score * settings["weight"]
         weight_sum += settings["weight"]
 
-    # Dividing by weight_sum means the weights don't have to add up to exactly 1
-    results["composite"] = int(round(weighted_total / weight_sum))
+    # Dividing by weight_sum means the weights don't have to add up to exactly 1.
+    # It also means skipped checks don't drag the composite down.
+    # If NOTHING could be scored on this leg, the composite is None.
+    results["composite"] = int(round(weighted_total / weight_sum)) if weight_sum else None
     return results
 
 
-def score_frame(landmarks, w, h, config=None):
+def score_frame(landmarks, w, h, config=None, layout=None):
     """Score one frame.
 
-    landmarks - result.pose_landmarks[0] from the MediaPipe Pose Landmarker
+    landmarks - one person's landmarks (objects with .x and .y, 0.0-1.0)
     w, h      - frame width and height in pixels
     config    - optional overrides for DEFAULT_CONFIG
+    layout    - which landmark is which body part (LANDMARKS_MEDIAPIPE or
+                LANDMARKS_YOLO); defaults to MediaPipe's
 
     Returns a dict like:
-        {"left":  {"heel_away": {"score": 85, "pass": True}, ..., "composite": 72},
+        {"left":  {"bow_load": {"score": 85, "pass": True},
+                   "heel_away": {"score": None, "pass": None},   # skipped
+                   ..., "composite": 72},
          "right": {...},
          "overall": 71,
          "view": "back"}      # "back", "front" or "side" (side = don't trust it)
     """
     config = merge_config(config)
-    view, outward = detect_view(landmarks, w, h)
-    left = score_leg(landmarks, "left", outward["left"], w, h, config)
-    right = score_leg(landmarks, "right", outward["right"], w, h, config)
+    view, outward = detect_view(landmarks, w, h, layout)
+    left = score_leg(landmarks, "left", outward["left"], w, h, config, layout)
+    right = score_leg(landmarks, "right", outward["right"], w, h, config, layout)
+    # Average the legs that could be scored (e.g. just the standing leg
+    # mid-stride). None if neither leg could be scored this frame.
+    scored = [leg["composite"] for leg in (left, right) if leg["composite"] is not None]
     return {
         "left": left,
         "right": right,
-        "overall": int(round((left["composite"] + right["composite"]) / 2)),
+        "overall": int(round(sum(scored) / len(scored))) if scored else None,
         "view": view,
     }
 
@@ -261,24 +327,22 @@ if __name__ == "__main__":
     from pprint import pprint
     from types import SimpleNamespace
 
-    # Back view of a standing athlete on a 1000x1000 frame.
-    # Left leg is on image LEFT. Both knees bow out, heels point out,
-    # ankles sit well above the toes.
-    fake = [SimpleNamespace(x=0.5, y=0.5) for _ in range(33)]
+    # Back view of a standing athlete on a 1000x1000 frame, using YOLO's
+    # 17-point numbering (so heel/IABH show as skipped).
+    # Left leg is on image LEFT. Both knees bow outward.
+    fake = [SimpleNamespace(x=0.5, y=0.5) for _ in range(17)]
     positions = {
-        23: (0.45, 0.50), 24: (0.55, 0.50),  # hips
-        25: (0.42, 0.70), 26: (0.58, 0.70),  # knees, bowed outward
-        27: (0.44, 0.90), 28: (0.56, 0.90),  # ankles
-        29: (0.43, 0.93), 30: (0.57, 0.93),  # heels, slightly outward
-        31: (0.44, 0.96), 32: (0.56, 0.96),  # toes, below the ankles
+        11: (0.45, 0.50), 12: (0.55, 0.50),  # hips
+        13: (0.42, 0.70), 14: (0.58, 0.70),  # knees, bowed outward
+        15: (0.44, 0.90), 16: (0.56, 0.90),  # ankles
     }
     for idx, (x, y) in positions.items():
         fake[idx] = SimpleNamespace(x=x, y=y)
 
     print("Good posture:")
-    pprint(score_frame(fake, 1000, 1000), sort_dicts=False)
+    pprint(score_frame(fake, 1000, 1000, layout=LANDMARKS_YOLO), sort_dicts=False)
 
     # Now cave the LEFT knee inward (toward image right) and check it fails
-    fake[25] = SimpleNamespace(x=0.47, y=0.70)
+    fake[13] = SimpleNamespace(x=0.47, y=0.70)
     print("\nLeft knee caving in:")
-    pprint(score_frame(fake, 1000, 1000), sort_dicts=False)
+    pprint(score_frame(fake, 1000, 1000, layout=LANDMARKS_YOLO), sort_dicts=False)

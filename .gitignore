@@ -7,3 +7,9 @@ clips/
 # Python cache files
 __pycache__/
 *.pyc
+
+# Pose model (downloads automatically on first run)
+models/*.pt
+
+# Web app: processed clips (converted video + results)
+data/
