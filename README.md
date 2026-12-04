@@ -1,81 +1,111 @@
+<div align="center">
+
 # GOATATrax
 
-A computer vision tool that analyzes athlete movement using GOATA biomechanical principles to predict non-contact ACL tear probability in basketball players.
+**Upload a basketball clip. See exactly how the athlete moves, frame by frame, scored against GOATA.**
 
-## The Mission
+A computer vision tool that tracks athlete movement, scores it against GOATA biomechanical principles,<br>
+and works toward predicting non-contact ACL tear risk.
+
+![Python](https://img.shields.io/badge/Python-3.15-3776AB?style=flat-square&logo=python&logoColor=white)
+![MediaPipe](https://img.shields.io/badge/MediaPipe-Pose-0097A7?style=flat-square&logo=google&logoColor=white)
+![OpenCV](https://img.shields.io/badge/OpenCV-5-5C3EE8?style=flat-square&logo=opencv&logoColor=white)
+![Flask](https://img.shields.io/badge/Flask-3-000000?style=flat-square&logo=flask&logoColor=white)
+
+<img src="docs/images/demo.gif" width="420" alt="Skeleton overlay tracking an athlete's legs, with bow load, heel flick and IABH measurements updating live">
+
+[Features](#features) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Roadmap](#roadmap)
+
+</div>
+
+---
+
+## Why
 
 Non-contact ACL tears are one of the most devastating injuries in sports. They end seasons, derail careers, and in many cases, change athletes forever. The frustrating truth is that most of them are preventable.
 
-GOATA (Greatest of All Time Actions) is a biomechanics system that studies how the healthiest, most pain-free athletes in the world actually move — from elite performers to indigenous populations to toddlers who have never been told how to walk wrong. It identifies seven universal movement laws that protect joints, distribute force efficiently, and keep the body resilient under stress.
+**GOATA** (Greatest of All Time Actions) is a biomechanics system that studies how the healthiest, most pain-free athletes in the world actually move — from elite performers to indigenous populations to toddlers who have never been told how to walk wrong. It identifies universal movement laws that protect joints, distribute force efficiently, and keep the body resilient under stress.
 
-GOATATrax takes those principles and makes them measurable. Upload a clip, and the tool tells you exactly how well an athlete moves against GOATA standards — and how likely they are to get hurt.
+**GOATATrax makes those principles measurable.** No expensive equipment. No lab. Just a video and an answer, for coaches, athletes, physios, scouts and sports scientists.
 
-The goal is to put injury prevention in the hands of anyone who cares: coaches, athletes, physios, scouts, and sports scientists. No expensive equipment. No lab. Just a video and an answer.
+---
 
-## How It Works
+## Features
 
-1. **Pose estimation:** MediaPipe Pose Landmarker tracks 33 body landmarks on every frame, including the hips, knees, ankles, heels and toes.
-2. **GOATA scoring:** each leg is scored 0–100 on three checks, combined per leg, then averaged into one GOATA score per frame:
-   - **Bow load:** the shin leans with the knee outward of the ankle, the `( )` shape. Measured in degrees. Bent, swinging legs are skipped.
-   - **Heel flick:** the heel lifted above the ankle.
-   - **IABH** (inside ankle bone high): the ankle sits above the toe, so the arch isn't collapsing.
-3. **ACL risk probability** *(planned):* a model trained on injury history that outputs a non-contact ACL tear risk from movement patterns.
+<img src="docs/images/results.png" alt="GOATATrax results page: video player with skeleton overlay, per-frame scores, score timeline and flagged moments">
 
-## Current Status
+- 🎯 **Frame-accurate skeleton overlay**: drawn on the video and kept in sync while playing, paused or scrubbing.
+- ▶️ **A real video player**: play/pause, seek, 0.25× / 0.5× / 1× speed, frame-by-frame stepping, fullscreen, and YouTube's keyboard shortcuts.
+- 📈 **Score timeline**: the GOATA score across the whole clip. Click anywhere to jump there.
+- 📊 **Live score panel**: bow load, heel flick, IABH and the combined score for each leg, on the frame you're looking at.
+- 🚩 **Flagged moments**: every stretch where the score dropped under the pass mark, one click away.
+- 🗂️ **Recent clips**: reopen past analyses without uploading again.
+- 💻 **Runs locally**: your footage never leaves your computer.
 
-| Feature | Status |
-|---|---|
-| Pose tracking (webcam and video files) | ✅ Working |
-| Skeleton and measurement overlay | ✅ Working |
-| Bow load, heel flick, IABH scoring | ✅ Working (settings still being tuned) |
-| Web app: upload, player, overlay, timeline, flags | ✅ Working |
-| Columns and head position checks | 🔜 Planned (the web app has a spot for them) |
-| ACL injury prediction model | 🔜 Planned |
+### A closer look
 
-## Tech Stack
+<table>
+  <tr>
+    <td width="62%"><img src="docs/images/overlay.png" alt="Close-up of the overlay: bow angle, heel and IABH measurements on each leg"></td>
+    <td width="38%"><img src="docs/images/panel.png" alt="Score panel for the current frame, per leg"></td>
+  </tr>
+  <tr>
+    <td><b>The overlay</b> shows exactly what's being measured: the shin's lean (magenta) against straight up (yellow), the heel (cyan) and the ankle height (orange).</td>
+    <td><b>The panel</b> scores each leg 0–100. Red means below the pass mark; <i>n/a</i> means that check can't be judged on this frame.</td>
+  </tr>
+</table>
 
-- Python 3.15
-- MediaPipe Pose Landmarker (default) or Ultralytics YOLO26-pose (optional)
-- OpenCV, NumPy
-- Flask (web server), imageio-ffmpeg (video conversion)
-- Plain HTML, CSS and JavaScript for the web app (no build step)
+<img src="docs/images/timeline.png" alt="GOATA score over time, with the pass mark and flagged stretches">
 
-## Getting Started
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/upload.png" alt="Upload page with drag and drop and recent clips"></td>
+    <td width="50%"><img src="docs/images/flags.png" alt="List of flagged moments with timestamps"></td>
+  </tr>
+  <tr>
+    <td><b>Drag and drop</b> a clip, with a progress bar while it's processed.</td>
+    <td><b>Flagged moments</b> with the average and lowest score of each.</td>
+  </tr>
+</table>
 
-### 1. Clone the repo
+---
 
-```bash
+## What it measures
+
+Each leg gets a 0–100 score on every frame. The scores are combined per leg, then averaged into one **GOATA score**.
+
+| Check | What it looks for | How it's measured |
+|---|---|---|
+| **Bow load** | The `( )` leg shape: feet narrow, knees outward of the ankles | Shin tilt from vertical, in degrees. Bent, swinging legs are skipped. |
+| **Heel flick** | The heel lifting as the foot leaves the ground | Heel height above the ankle, as % of leg length |
+| **IABH** | Inside ankle bone high: the arch isn't collapsing | Ankle height above the toe, as % of leg length |
+| Columns | | *Not built yet* |
+| Head position | | *Not built yet* |
+
+Measurements are divided by leg length, or are angles, so they mean the same thing whether the athlete is close to the camera or far away. It works from the **front or the back**; side-on views are flagged as unreliable.
+
+---
+
+## Quick start
+
+```powershell
 git clone https://github.com/beaverlegend/GOATATrax.git
 cd GOATATrax
-```
 
-### 2. Create a virtual environment and install dependencies
-
-```powershell
 python -m venv .venv
-.venv\Scripts\Activate.ps1        # Windows PowerShell (macOS/Linux: source .venv/bin/activate)
+.venv\Scripts\Activate.ps1          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-python test.py                    # checks everything is installed
-```
+python test.py                      # checks everything is installed
 
-The MediaPipe model (`models/pose_landmarker.task`) is included in the repo. ffmpeg comes bundled with `imageio-ffmpeg`, so there's nothing else to install.
-
-### 3a. Run the web app
-
-```powershell
 python src/web/app.py
 ```
 
-Open **http://127.0.0.1:5000**, then drop in a clip (MP4 or MOV, up to 60 s). When processing finishes you land on the results page:
+Then open **http://127.0.0.1:5000** and drop in a clip (MP4 or MOV, up to 60 s).
 
-- **Video player:** play/pause, seek bar, speed (0.25× / 0.5× / 1×), frame-by-frame stepping, fullscreen.
-- **Skeleton overlay**, drawn exactly like the desktop tracker and kept in sync frame by frame.
-- **Score timeline:** the GOATA score over the whole clip. Click it to jump there.
-- **Current frame panel:** bow load, heel flick, IABH and the combined score for each leg.
-- **Flagged moments:** stretches where the score stayed under the pass mark. Click one to jump to it.
-- **Recent clips** on the upload page, so you can reopen past results without uploading again.
+> The pose model is included in the repo, and ffmpeg comes bundled with `imageio-ffmpeg`, so there's nothing else to install.
 
-Keyboard shortcuts (YouTube-style):
+<details>
+<summary><b>Keyboard shortcuts</b></summary>
 
 | Key | Action |
 |---|---|
@@ -90,32 +120,60 @@ Keyboard shortcuts (YouTube-style):
 | `O` | Overlay on / off |
 | `M` | Measurements on / off |
 
-Stop the server with `Ctrl+C` in its terminal. HTML, CSS and JavaScript changes show up when you refresh; Python changes need a server restart.
+</details>
 
-### 3b. Run the desktop tracker
+<details>
+<summary><b>Desktop tracker (webcam or video, in an OpenCV window)</b></summary>
 
 ```powershell
 python src/pose/tracker.py                     # webcam
-python src/pose/tracker.py clips/GoataEX1.mp4  # video file
+python src/pose/tracker.py clips/my-clip.mp4   # video file
 ```
 
 Keys: `q` quit · `space` pause · `m` measurements on / off.
 
+</details>
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Upload clip] --> B[Convert to H.264 MP4<br>fixed frame rate]
+    B --> C[Pose model<br>33 landmarks per frame]
+    C --> D[GOATA scorer<br>bow · heel · IABH]
+    D --> E[(result.json)]
+    B --> F[Browser plays video]
+    E --> G[Overlay · panel · timeline<br>redrawn on every frame]
+    F --> G
+```
+
+1. **Convert:** every upload becomes an H.264 MP4 at a fixed frame rate. Every browser can play it, and phones' variable frame rates can't make the overlay drift.
+2. **Track:** [MediaPipe Pose Landmarker](https://developers.google.com/mediapipe/solutions/vision/pose_landmarker) finds 33 landmarks on each frame, including heels and toes, and follows the athlete smoothly from frame to frame.
+3. **Score:** the same scorer the desktop tracker uses turns those landmarks into GOATA scores and finds the flagged stretches.
+4. **Play:** the browser redraws the overlay, panel and timeline every time a new frame appears on screen (`requestVideoFrameCallback`), so they always match the picture.
+
+Processing runs at about **0.6× the clip's length** on a laptop CPU (a 60-second iPhone clip takes about 40 seconds).
+
+---
+
 ## Settings
 
-Everything you're likely to change is in **[config.py](config.py)**:
+Everything you're likely to change lives in [`config.py`](config.py):
 
 | Setting | What it does |
 |---|---|
-| `APP_NAME` | The app's name everywhere in the web app. Renaming the project? Change this one line. |
-| `POSE_ENGINE` | `"mediapipe"` (default: smoother, has heels and toes) or `"yolo"` (YOLO26: no heel/toe points yet, so only bow load is scored) |
+| `APP_NAME` | The app's name everywhere in the web app |
+| `POSE_ENGINE` | `"mediapipe"` (default) or `"yolo"` (YOLO26: no heel/toe points yet, so only bow load is scored) |
 | `MAX_CLIP_SECONDS`, `MAX_UPLOAD_MB` | Upload limits |
 | `FLAG_BELOW_SCORE`, `FLAG_MIN_SECONDS` | What counts as a flagged moment |
 | `PORT` | The web app's port |
 
-The scoring thresholds (when each check scores 0 and 100, the pass marks and the weights) are in `DEFAULT_CONFIG` in [src/goata/scorer.py](src/goata/scorer.py).
+The scoring thresholds (when each check scores 0 and 100, the pass marks and the weights) are in `DEFAULT_CONFIG` in [`src/goata/scorer.py`](src/goata/scorer.py).
 
-## Project Structure
+<details>
+<summary><b>Project structure</b></summary>
 
 ```
 config.py               all settings
@@ -131,21 +189,15 @@ models/                 pose model files
 data/                   processed clips (one folder each; safe to delete)
 ```
 
-### How the web app processes a clip
+</details>
 
-1. **Upload:** the clip is saved to `data/<job id>/`. Clips over 60 s are rejected straight away.
-2. **Convert:** ffmpeg turns it into an H.264 MP4 at a fixed frame rate. Every browser can play that, and iPhones' variable frame rate would otherwise make the overlay drift out of sync.
-3. **Track and score:** every frame of the converted video goes through the same engine and scorer as the desktop tracker. The results are saved as `result.json`.
-4. **Play:** the browser plays the converted video and redraws the overlay, panel and timeline whenever a new frame appears on screen (`requestVideoFrameCallback`), so they always match the picture.
-
-On a laptop CPU, processing takes about **0.6× the clip's length** (a 60 s iPhone clip takes about 40 s).
+---
 
 ## Roadmap
 
-- [x] Video file upload and frame-by-frame analysis
+- [x] Pose tracking on webcam and video files
 - [x] Bow load, heel flick and IABH checks
-- [x] GOATA score overlay and timeline
-- [x] Web app with drag-and-drop upload
+- [x] Web app: upload, player, synced overlay, timeline, flagged moments
 - [ ] Columns and head control checks
 - [ ] Tune scoring thresholds on more clips
 - [ ] Train YOLO26 on foot points (heel, toe)
@@ -153,12 +205,14 @@ On a laptop CPU, processing takes about **0.6× the clip's length** (a 60 s iPho
 - [ ] Multi-person tracking for team analysis
 - [ ] Export reports for coaches and physios
 
+---
+
 ## About GOATA
 
-The GOATA Movement System was developed in 2012 by Gary Scheffler, Ricky Stanzi, RJ Archibald, and José Boesch. It reverse-engineers natural human locomotion by studying slow-motion footage of toddlers, indigenous populations, animals, and pain-free elite athletes — identifying the movement patterns that protect joints and prevent injury.
+The GOATA Movement System was developed in 2012 by Gary Scheffler, Ricky Stanzi, RJ Archibald, and José Boesch. It reverse-engineers natural human locomotion by studying slow-motion footage of toddlers, indigenous populations, animals, and pain-free elite athletes — identifying the movement patterns that protect joints and prevent injury. Learn more at [goatamovement.com](https://goatamovement.com).
 
-Learn more at goatamovement.com
+GOATATrax is an independent project and isn't affiliated with GOATA.
 
 ## Author
 
-Kerry Li — GitHub · LinkedIn
+**Kerry Li** — GitHub · LinkedIn
